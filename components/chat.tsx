@@ -2,59 +2,65 @@
 
 import { useChat } from '@ai-sdk/react';
 import { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import ToolCallBadge from './tool-call-badge';
 
 const SUGGESTIONS = [
-  'Who are the top scorers so far?',
-  'Show me the current group standings',
-  'Which upcoming matches should I watch?',
-  'Analyze Argentina\'s performance',
+  'Who are the top scorers?',
+  'Show current group standings',
+  'Analyze Brazil vs Argentina',
+  'What does Polymarket say about tonight?',
   'Who will win Group A?',
-  'Predict the knockout round favorites',
+  'Give me the full match briefing',
 ];
 
-function MessageContent({ content }: { content: string }) {
-  // Simple markdown-like rendering
-  const lines = content.split('\n');
-  return (
-    <div className="prose-football space-y-1">
-      {lines.map((line, i) => {
-        if (line.startsWith('===') && line.endsWith('===')) {
-          return (
-            <div key={i} className="text-gold-400 font-semibold text-sm mt-2 mb-1">
-              {line.replace(/===/g, '').trim()}
-            </div>
-          );
-        }
-        if (line.startsWith('[') && line.endsWith(']')) {
-          return (
-            <div key={i} className="text-green-400 font-semibold text-xs uppercase tracking-wider mt-3 mb-1">
-              {line.slice(1, -1)}
-            </div>
-          );
-        }
-        if (line.trim() === '') {
-          return <div key={i} className="h-2" />;
-        }
-        // Bold **text**
-        const parts = line.split(/(\*\*[^*]+\*\*)/g);
-        return (
-          <p key={i} className="text-sm leading-relaxed">
-            {parts.map((part, j) =>
-              part.startsWith('**') && part.endsWith('**') ? (
-                <strong key={j} className="text-gold-400 font-semibold">
-                  {part.slice(2, -2)}
-                </strong>
-              ) : (
-                <span key={j}>{part}</span>
-              )
-            )}
-          </p>
-        );
-      })}
+const markdownComponents: React.ComponentProps<typeof ReactMarkdown>['components'] = {
+  h1: ({ children }) => (
+    <h1 className="text-gold-400 font-bold text-base mt-3 mb-1 first:mt-0">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="text-gold-400 font-semibold text-sm mt-3 mb-1 first:mt-0">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="text-green-400 font-semibold text-xs uppercase tracking-wide mt-2 mb-1">{children}</h3>
+  ),
+  p: ({ children }) => <p className="text-sm leading-relaxed mb-1">{children}</p>,
+  strong: ({ children }) => <strong className="text-gold-400 font-semibold">{children}</strong>,
+  em: ({ children }) => <em className="text-green-300 italic">{children}</em>,
+  ul: ({ children }) => <ul className="list-disc list-inside space-y-0.5 my-1 text-sm">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal list-inside space-y-0.5 my-1 text-sm">{children}</ol>,
+  li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+  code: ({ children }) => (
+    <code className="bg-black/40 border border-green-900 px-1.5 py-0.5 rounded text-green-300 text-xs font-mono">
+      {children}
+    </code>
+  ),
+  pre: ({ children }) => (
+    <pre className="bg-black/40 border border-green-900 p-3 rounded-xl overflow-x-auto my-2 text-xs font-mono whitespace-pre-wrap">
+      {children}
+    </pre>
+  ),
+  table: ({ children }) => (
+    <div className="overflow-x-auto my-2">
+      <table className="text-xs w-full border-collapse">{children}</table>
     </div>
-  );
-}
+  ),
+  th: ({ children }) => (
+    <th className="border border-green-900 px-2 py-1 text-gold-400 font-semibold text-left bg-black/30">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="border border-green-900 px-2 py-1 text-sm">{children}</td>
+  ),
+  hr: () => <hr className="border-green-900 my-3" />,
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-2 border-green-700 pl-3 my-2 text-green-300 italic text-sm">
+      {children}
+    </blockquote>
+  ),
+};
 
 export default function Chat() {
   const { messages, input, handleInputChange, handleSubmit, isLoading, error } = useChat({
@@ -73,8 +79,7 @@ export default function Chat() {
     setShowSuggestions(false);
     handleInputChange({ target: { value: text } } as React.ChangeEvent<HTMLInputElement>);
     setTimeout(() => {
-      const form = inputRef.current?.closest('form');
-      form?.requestSubmit();
+      inputRef.current?.closest('form')?.requestSubmit();
     }, 50);
   }
 
@@ -87,7 +92,6 @@ export default function Chat() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Messages area */}
       <div className="flex-1 overflow-y-auto px-4 py-6">
         {!hasMessages && (
           <div className="flex flex-col items-center justify-center h-full text-center pb-20 animate-fade-in">
@@ -95,7 +99,7 @@ export default function Chat() {
             <h2 className="text-2xl font-bold text-white mb-2">Ask me anything about</h2>
             <h3 className="text-2xl font-bold text-gold-400 mb-6">World Cup 2026</h3>
             <p className="text-green-400 text-sm max-w-xs mb-8">
-              Live standings, match results, top scorers, tactical analysis, and predictions — all powered by real data.
+              Live standings · Real scores · Polymarket odds · Tactical analysis
             </p>
           </div>
         )}
@@ -113,20 +117,14 @@ export default function Chat() {
               )}
 
               <div className={`max-w-[85%] ${message.role === 'user' ? 'order-first' : ''}`}>
-                {/* Tool call badges */}
                 {message.toolInvocations && message.toolInvocations.length > 0 && (
                   <div className="flex flex-wrap gap-2 mb-3">
                     {message.toolInvocations.map((inv) => (
-                      <ToolCallBadge
-                        key={inv.toolCallId}
-                        toolName={inv.toolName}
-                        state={inv.state}
-                      />
+                      <ToolCallBadge key={inv.toolCallId} toolName={inv.toolName} state={inv.state} />
                     ))}
                   </div>
                 )}
 
-                {/* Message bubble */}
                 {message.content && (
                   <div
                     className={`rounded-2xl px-4 py-3 ${
@@ -138,7 +136,9 @@ export default function Chat() {
                     {message.role === 'user' ? (
                       <p className="text-sm">{message.content}</p>
                     ) : (
-                      <MessageContent content={message.content} />
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                        {message.content}
+                      </ReactMarkdown>
                     )}
                   </div>
                 )}
@@ -152,7 +152,6 @@ export default function Chat() {
             </div>
           ))}
 
-          {/* Loading indicator */}
           {isLoading && messages[messages.length - 1]?.role === 'user' && (
             <div className="flex gap-3 justify-start animate-fade-in">
               <div className="w-8 h-8 rounded-full bg-pitch-700 border border-green-800 flex items-center justify-center text-base flex-shrink-0">
@@ -178,26 +177,22 @@ export default function Chat() {
         </div>
       </div>
 
-      {/* Suggestions */}
       {showSuggestions && !hasMessages && (
         <div className="px-4 pb-4">
-          <div className="max-w-3xl mx-auto">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => handleSuggestion(s)}
-                  className="text-left px-3 py-2.5 bg-pitch-800 hover:bg-pitch-700 border border-green-900 hover:border-green-700 rounded-xl text-xs text-green-300 hover:text-white transition-all duration-200"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+          <div className="max-w-3xl mx-auto grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {SUGGESTIONS.map((s) => (
+              <button
+                key={s}
+                onClick={() => handleSuggestion(s)}
+                className="text-left px-3 py-2.5 bg-pitch-800 hover:bg-pitch-700 border border-green-900 hover:border-green-700 rounded-xl text-xs text-green-300 hover:text-white transition-all duration-200"
+              >
+                {s}
+              </button>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Input bar */}
       <div className="border-t border-green-900 bg-pitch-900 px-4 py-4">
         <div className="max-w-3xl mx-auto">
           <form onSubmit={onSubmit} className="flex gap-3 items-center">
@@ -214,11 +209,11 @@ export default function Chat() {
               disabled={isLoading || !input.trim()}
               className="bg-gold-500 hover:bg-gold-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold rounded-xl px-4 py-3 text-sm transition-colors flex-shrink-0"
             >
-              {isLoading ? '...' : 'Send'}
+              {isLoading ? '…' : 'Send'}
             </button>
           </form>
           <p className="text-center text-green-900 text-xs mt-2">
-            Powered by GPT-4o · Live data from football-data.org
+            GPT-4o · football-data.org · Polymarket
           </p>
         </div>
       </div>
