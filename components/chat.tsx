@@ -213,7 +213,7 @@ export default function Chat() {
             </button>
           </form>
           <p className="text-center text-green-900 text-xs mt-2">
-            GPT-4o · football-data.org · Polymarket
+            gpt-5.4-mini · football-data.org · Polymarket
           </p>
         </div>
       </div>

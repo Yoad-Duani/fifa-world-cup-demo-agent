@@ -71,7 +71,7 @@ export default function LoginPage() {
         </form>
 
         <p className="text-center text-green-900 text-xs mt-4">
-          Powered by GPT-4o · Live WC 2026 data
+          Powered by gpt-5.4-mini · Live WC 2026 data
         </p>
       </div>
     </main>

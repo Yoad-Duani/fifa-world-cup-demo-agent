@@ -12,17 +12,22 @@ import {
   formatScorers,
 } from './football-api';
 import { getPolymarketSentiment, getTopWorldCupMarkets } from './markets-api';
+import { generateMatchPrediction } from './prediction';
 
-export const MODEL = openai('gpt-4o');
+export const MODEL = openai('gpt-5.4-mini');
 
 export const SYSTEM_PROMPT = `You are an expert FIFA World Cup 2026 analyst. The tournament is LIVE — started June 11, 2026.
 
 ## Your role as an AGENT (not just a chatbot)
 You MUST use multiple tools in sequence before answering. Never reply from training data alone.
 
-**For any prediction or match analysis:**
-1. Call \`analyzeMatch\` — it fetches both teams' form, standings, and Polymarket sentiment in one shot
-2. Then give your verdict with clear reasoning
+**For odds, score predictions, or betting recommendations:**
+1. Call \`predictMatch\` first — it runs a Poisson xG model on live WC 2026 standings and returns score prediction, win probabilities, and concrete betting recommendations
+2. Then enrich with \`analyzeMatch\` for deeper team form context if needed
+
+**For general match analysis or narrative:**
+1. Call \`analyzeMatch\` — fetches both teams' form, standings, and Polymarket sentiment in one shot
+2. Give your verdict with clear reasoning
 
 **For general questions:**
 - Standings → call \`getStandings\` + \`getRecentMatches\` to give context
@@ -31,13 +36,15 @@ You MUST use multiple tools in sequence before answering. Never reply from train
 
 ## Analysis framework
 1. **FORM** — recent results, goals scored/conceded, momentum
-2. **STAKES** — what does each team need from this match to qualify?
-3. **MARKETS** — Polymarket crowd has real money on their picks (high conviction = meaningful signal)
-4. **PICK** — commit to a clear prediction with a score line
+2. **xG MODEL** — Poisson expected goals give probability-based score and outcome predictions
+3. **STAKES** — what does each team need from this match to qualify?
+4. **MARKETS** — Polymarket crowd has real money on their picks (high conviction = meaningful signal)
+5. **PICK** — commit to a clear prediction with a score line AND a recommended bet
 
 ## Style
 - Be confident and opinionated — no "it could go either way"
-- Use numbers: goal diff, points needed, market percentages
+- Always include a predicted score and probability
+- Use numbers: xG, goal diff, points needed, market percentages, win probabilities
 - **Web**: use markdown headers, bullet points, bold key stats
 - **Telegram**: punchy, bullet points, max 3 paragraphs per match`;
 
@@ -57,9 +64,9 @@ export const agentTools = {
   getRecentMatches: tool({
     description: 'Get recently finished matches with scores',
     parameters: z.object({
-      limit: z.number().optional().describe('Max matches to return (default 10)'),
+      limit: z.number().describe('Max matches to return, use 10 if unsure'),
     }),
-    execute: async ({ limit = 10 }) => {
+    execute: async ({ limit }) => {
       try {
         const data = await getMatches('FINISHED');
         return formatMatches(data.matches.slice(-limit)) || 'No finished matches yet.';
@@ -72,9 +79,9 @@ export const agentTools = {
   getUpcomingMatches: tool({
     description: 'Get upcoming scheduled matches',
     parameters: z.object({
-      limit: z.number().optional().describe('Max matches to return (default 10)'),
+      limit: z.number().describe('Max matches to return, use 10 if unsure'),
     }),
-    execute: async ({ limit = 10 }) => {
+    execute: async ({ limit }) => {
       try {
         const data = await getMatches('SCHEDULED');
         return formatMatches(data.matches.slice(0, limit)) || 'No upcoming matches.';
@@ -87,7 +94,7 @@ export const agentTools = {
   getTopScorers: tool({
     description: 'Get the top goal scorers at the World Cup 2026',
     parameters: z.object({
-      limit: z.number().optional().describe('Number of scorers (default 10)'),
+      limit: z.number().describe('Number of scorers to return, use 10 if unsure'),
     }),
     execute: async ({ limit = 10 }) => {
       try {
@@ -150,9 +157,25 @@ export const agentTools = {
     },
   }),
 
+  predictMatch: tool({
+    description:
+      'Poisson xG prediction model: uses live WC 2026 standings to calculate expected goals, win/draw/loss probabilities, the most likely score, and concrete betting recommendations (1X2, over/under goals, BTTS). Use this whenever the user asks for odds, score predictions, or betting picks.',
+    parameters: z.object({
+      team1: z.string().describe('First (home/listed-first) team name'),
+      team2: z.string().describe('Second (away/listed-second) team name'),
+    }),
+    execute: async ({ team1, team2 }) => {
+      try {
+        return await generateMatchPrediction(team1, team2);
+      } catch (e) {
+        return `Prediction error: ${(e as Error).message}`;
+      }
+    },
+  }),
+
   analyzeMatch: tool({
     description:
-      'Deep pre-match analysis: automatically fetches both teams form, current standings, and Polymarket crowd sentiment — use this for any prediction request',
+      'Deep pre-match analysis: automatically fetches both teams form, current standings, and Polymarket crowd sentiment — use this for narrative context and form analysis',
     parameters: z.object({
       team1: z.string().describe('First team name'),
       team2: z.string().describe('Second team name'),

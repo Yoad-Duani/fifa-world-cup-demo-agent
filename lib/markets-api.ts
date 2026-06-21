@@ -3,66 +3,99 @@ const GAMMA_API = 'https://gamma-api.polymarket.com';
 interface PolymarketMarket {
   id: string;
   question: string;
-  outcomes: string; // JSON string e.g. '["Brazil","Mexico","Draw"]'
-  outcomePrices: string; // JSON string e.g. '["0.62","0.20","0.18"]'
+  outcomes: string;      // JSON string: '["Yes","No"]'
+  outcomePrices: string; // JSON string: '["0.20","0.80"]'
   volume: string;
   active: boolean;
+  closed: boolean;
+  groupItemTitle?: string;
 }
 
-async function fetchGamma(path: string): Promise<PolymarketMarket[]> {
-  const res = await fetch(`${GAMMA_API}${path}`, { next: { revalidate: 300 } });
-  if (!res.ok) throw new Error(`Polymarket ${res.status}`);
-  return res.json();
+interface PolymarketEvent {
+  id: string;
+  title: string;
+  slug: string;
+  volume: string;
+  active: boolean;
+  closed: boolean;
+  markets: PolymarketMarket[];
 }
 
-function formatMarket(m: PolymarketMarket): string {
+async function fetchEvent(slug: string): Promise<PolymarketEvent | null> {
   try {
-    const outcomes: string[] = JSON.parse(m.outcomes);
-    const prices: string[] = JSON.parse(m.outcomePrices);
-    const vol = parseFloat(m.volume ?? '0').toLocaleString('en-US', { maximumFractionDigits: 0 });
-    const pairs = outcomes
-      .map((o, i) => `${o}: **${(parseFloat(prices[i]) * 100).toFixed(1)}%**`)
-      .join(' | ');
-    return `**${m.question}**\n${pairs} _(vol $${vol})_`;
+    const res = await fetch(`${GAMMA_API}/events?slug=${slug}`, {
+      next: { revalidate: 300 },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const arr: PolymarketEvent[] = Array.isArray(data) ? data : [data];
+    return arr[0] ?? null;
   } catch {
-    return m.question;
+    return null;
   }
+}
+
+function parseYesProb(market: PolymarketMarket): number {
+  try {
+    const prices: string[] = JSON.parse(market.outcomePrices);
+    return parseFloat(prices[0]);
+  } catch {
+    return 0;
+  }
+}
+
+function teamFromQuestion(q: string): string {
+  return q
+    .replace(/^Will /, '')
+    .replace(/ win the 2026 FIFA World Cup\?$/, '')
+    .replace(/ win Group .+ in the 2026 FIFA World Cup\?$/, '')
+    .trim();
+}
+
+// ── Public functions ──────────────────────────────────────────────────────────
+
+export async function getTournamentWinnerOdds(): Promise<string> {
+  const event = await fetchEvent('world-cup-winner');
+  if (!event) return 'Tournament winner odds unavailable from Polymarket.';
+
+  const ranked = event.markets
+    .filter((m) => !m.closed && m.active)
+    .map((m) => ({ name: teamFromQuestion(m.question), prob: parseYesProb(m) }))
+    .sort((a, b) => b.prob - a.prob)
+    .slice(0, 12);
+
+  if (ranked.length === 0) return 'No active tournament winner markets on Polymarket.';
+
+  const lines = ranked.map((m, i) => `${i + 1}. **${m.name}**: ${(m.prob * 100).toFixed(1)}%`);
+  const totalVol = (parseFloat(event.volume) / 1_000_000).toFixed(0);
+  return `## Polymarket — WC 2026 Winner Odds\n_${totalVol}M in real-money bets_\n\n${lines.join('\n')}`;
 }
 
 export async function getPolymarketSentiment(team1: string, team2: string): Promise<string> {
-  try {
-    const query = `${team1} ${team2}`;
-    const markets = await fetchGamma(
-      `/markets?q=${encodeURIComponent(query)}&closed=false&limit=5&sortBy=volume&order=DESC`
-    );
-    if (markets.length === 0) return `No Polymarket markets found for ${team1} vs ${team2}.`;
-    const lines = markets.slice(0, 3).map(formatMarket);
-    return `## Polymarket Crowd Picks\n${lines.join('\n\n')}`;
-  } catch (e) {
-    return `Polymarket data unavailable: ${(e as Error).message}`;
-  }
+  const event = await fetchEvent('world-cup-winner');
+  if (!event) return 'Polymarket data unavailable.';
+
+  const find = (name: string) =>
+    event.markets.find((m) => m.question.toLowerCase().includes(name.toLowerCase()));
+
+  const m1 = find(team1);
+  const m2 = find(team2);
+
+  if (!m1 && !m2) return `No Polymarket markets found for ${team1} or ${team2}.`;
+
+  const fmt = (m: PolymarketMarket | undefined, name: string) => {
+    if (!m) return `${name}: not found`;
+    const prob = (parseYesProb(m) * 100).toFixed(1);
+    const vol = parseFloat(m.volume).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    const status = m.closed ? ' _(eliminated)_' : '';
+    return `**${teamFromQuestion(m.question)}**: ${prob}% to win WC${status} · vol $${vol}`;
+  };
+
+  const totalVol = (parseFloat(event.volume) / 1_000_000).toFixed(0);
+  return `## Polymarket Tournament Odds\n_$${totalVol}M market — higher % = stronger overall tournament pick_\n\n${fmt(m1, team1)}\n${fmt(m2, team2)}`;
 }
 
+// Keep alias for agent tool
 export async function getTopWorldCupMarkets(): Promise<string> {
-  try {
-    // Try both tag slugs since Polymarket may use either
-    const [byTag, bySearch] = await Promise.allSettled([
-      fetchGamma('/markets?tag_slug=world-cup&closed=false&limit=15&sortBy=volume&order=DESC'),
-      fetchGamma('/markets?q=World+Cup+2026&closed=false&limit=15&sortBy=volume&order=DESC'),
-    ]);
-
-    const markets =
-      byTag.status === 'fulfilled' && byTag.value.length > 0
-        ? byTag.value
-        : bySearch.status === 'fulfilled'
-          ? bySearch.value
-          : [];
-
-    if (markets.length === 0) return 'No Polymarket World Cup markets found.';
-
-    const lines = markets.slice(0, 8).map(formatMarket);
-    return `## Polymarket — Top WC 2026 Markets\n${lines.join('\n\n')}`;
-  } catch (e) {
-    return `Polymarket unavailable: ${(e as Error).message}`;
-  }
+  return getTournamentWinnerOdds();
 }
